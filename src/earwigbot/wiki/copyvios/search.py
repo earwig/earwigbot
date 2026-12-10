@@ -22,6 +22,7 @@ __all__ = [
     "BingSearchEngine",
     "GoogleSearchEngine",
     "SearchEngine",
+    "TinyFishSearchEngine",
     "YandexSearchEngine",
     "get_search_engine",
 ]
@@ -61,7 +62,7 @@ class SearchEngine(ABC):
         """Return a nice string representation of the search engine."""
         return f"<{self.__class__.__name__}>"
 
-    def _open(self, url: str) -> bytes:
+    def _open(self, url: str | urllib.request.Request) -> bytes:
         """Open a URL (like urlopen) and try to return its contents."""
         try:
             response = self.opener.open(url)
@@ -181,6 +182,43 @@ class GoogleSearchEngine(SearchEngine):
             return []
 
 
+class TinyFishSearchEngine(SearchEngine):
+    """A search engine interface with TinyFish Search."""
+
+    name = "TinyFish"
+
+    def search(self, query: str) -> list[str]:
+        """
+        Do a TinyFish web search for *query*.
+
+        Returns a list of URLs ranked by relevance (as determined by TinyFish).
+        Raises :py:exc:`~earwigbot.exceptions.SearchQueryError` on errors.
+
+        The API key is sent in a request header rather than the URL, so it does
+        not appear in logged URLs or error messages.
+        """
+        domain = self.cred.get("proxy", "api.search.tinyfish.ai")
+        params = {"query": '"' + query.replace('"', "") + '"'}
+        request = urllib.request.Request(
+            f"https://{domain}/?" + urllib.parse.urlencode(params),
+            headers={"X-API-Key": self.cred["key"], "Accept": "application/json"},
+        )
+
+        result = self._open(request)
+
+        try:
+            res = json.loads(result)
+        except ValueError:
+            err = "TinyFish Error: JSON could not be decoded"
+            raise exceptions.SearchQueryError(err)
+
+        try:
+            urls = [item["url"] for item in res["results"] if item.get("url")]
+        except (KeyError, TypeError):
+            return []
+        return urls[: self.count]
+
+
 class YandexSearchEngine(SearchEngine):
     """A search engine interface with Yandex Search."""
 
@@ -224,6 +262,7 @@ class YandexSearchEngine(SearchEngine):
 SEARCH_ENGINES: dict[str, type[SearchEngine]] = {
     "Bing": BingSearchEngine,
     "Google": GoogleSearchEngine,
+    "TinyFish": TinyFishSearchEngine,
     "Yandex": YandexSearchEngine,
 }
 
