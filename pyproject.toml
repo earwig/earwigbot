@@ -6,7 +6,7 @@ authors = [
 ]
 description = "EarwigBot is a bot that edits Wikipedia and interacts over IRC"
 readme = "README.rst"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 dependencies = [
     "PyYAML >= 5.4.1",  # Parsing config files
     "mwparserfromhell >= 0.6",  # Parsing wikicode for manipulation
