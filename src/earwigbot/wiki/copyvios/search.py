@@ -32,12 +32,11 @@ import gzip
 import io
 import json
 import re
-import time
 import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
 from typing import Any
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 
 from earwigbot import exceptions
 
@@ -187,27 +186,6 @@ class TinyFishSearchEngine(SearchEngine):
     """A search engine interface with TinyFish Search."""
 
     name = "TinyFish"
-    max_retries = 2
-    max_retry_wait = 60  # Seconds
-
-    def _open(self, url: str | urllib.request.Request) -> bytes:
-        """Open a URL, waiting and retrying if we hit the per-minute rate limit.
-
-        Only per-minute limits send a Retry-After header. Other 429s would not clear
-        up within a check, so they are raised right away.
-        """
-        for _ in range(self.max_retries):
-            try:
-                return super()._open(url)
-            except exceptions.SearchQueryError as exc:
-                cause = exc.__context__
-                if not isinstance(cause, HTTPError) or cause.code != 429:
-                    raise
-                wait = cause.headers.get("Retry-After", "")
-                if not wait.isdecimal() or int(wait) > self.max_retry_wait:
-                    raise
-            time.sleep(int(wait))
-        return super()._open(url)
 
     def search(self, query: str) -> list[str]:
         """

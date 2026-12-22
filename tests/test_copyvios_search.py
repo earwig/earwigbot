@@ -24,7 +24,7 @@ import os
 import urllib.parse
 import urllib.request
 from email.message import Message
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 from urllib.error import HTTPError
 
 import pytest
@@ -113,48 +113,18 @@ def test_bad_json_raises():
         engine.search("chunk")
 
 
-def _http_error(code: int, retry_after: str | None = None) -> HTTPError:
-    headers = Message()
-    if retry_after is not None:
-        headers["Retry-After"] = retry_after
+def _http_error(code: int) -> HTTPError:
     url = "https://api.search.tinyfish.ai/"
-    return HTTPError(url, code, "error", headers, io.BytesIO(b"{}"))
+    return HTTPError(url, code, "error", Message(), io.BytesIO(b"{}"))
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        _http_error(401),
-        _http_error(429),  # Not a per-minute limit
-        _http_error(429, "3600"),
-    ],
-)
-def test_error_status_raises_without_retry(error):
+@pytest.mark.parametrize("code", [401, 429])
+def test_error_status_raises_without_retry(code):
     engine, opener = _engine(b"")
-    opener.open.side_effect = error
-    with patch("earwigbot.wiki.copyvios.search.time.sleep") as sleep:
-        with pytest.raises(exceptions.SearchQueryError, match="TinyFish Error"):
-            engine.search("chunk")
+    opener.open.side_effect = _http_error(code)
+    with pytest.raises(exceptions.SearchQueryError, match="TinyFish Error"):
+        engine.search("chunk")
     assert opener.open.call_count == 1
-    sleep.assert_not_called()
-
-
-def test_rate_limit_waits_and_retries():
-    engine, opener = _engine(b"")
-    response = _response(json.dumps(RESULTS).encode())
-    opener.open.side_effect = [_http_error(429, "7"), response]
-    with patch("earwigbot.wiki.copyvios.search.time.sleep") as sleep:
-        assert len(engine.search("chunk")) == 3
-    sleep.assert_called_once_with(7)
-
-
-def test_rate_limit_gives_up_after_retries():
-    engine, opener = _engine(b"")
-    opener.open.side_effect = [_http_error(429, "1") for _ in range(3)]
-    with patch("earwigbot.wiki.copyvios.search.time.sleep"):
-        with pytest.raises(exceptions.SearchQueryError, match="429"):
-            engine.search("chunk")
-    assert opener.open.call_count == 3
 
 
 def test_get_search_engine_builds_tinyfish():
