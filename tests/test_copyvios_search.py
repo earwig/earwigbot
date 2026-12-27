@@ -30,7 +30,11 @@ from urllib.error import HTTPError
 import pytest
 
 from earwigbot import exceptions
-from earwigbot.wiki.copyvios.search import TinyFishSearchEngine, get_search_engine
+from earwigbot.wiki.copyvios.search import (
+    KeenableSearchEngine,
+    TinyFishSearchEngine,
+    get_search_engine,
+)
 
 
 def _response(body: bytes, code: int = 200) -> MagicMock:
@@ -148,3 +152,97 @@ def test_live_search_finds_copies():
     )
     assert 0 < len(urls) <= engine.count
     assert all(url.startswith("http") for url in urls)
+
+
+def _keenable_engine(body: bytes, code: int = 200, cred=None):
+    opener = MagicMock()
+    opener.open.return_value = _response(body, code)
+    engine = KeenableSearchEngine(cred or {"key": "test-key"}, opener)
+    return engine, opener
+
+
+KEENABLE_RESULTS = {
+    "results": [
+        {"title": "A", "url": "https://a.example/1", "snippet": "s"},
+        {"title": "B", "url": "https://b.example/2", "snippet": "s"},
+        {"title": "C", "url": "https://c.example/3", "snippet": "s"},
+    ],
+}
+
+
+def test_keenable_returns_ranked_urls():
+    engine, _ = _keenable_engine(json.dumps(KEENABLE_RESULTS).encode())
+    assert engine.search("some chunk") == [
+        "https://a.example/1",
+        "https://b.example/2",
+        "https://c.example/3",
+    ]
+
+
+def test_keenable_quotes_query_and_sends_key_in_header():
+    engine, opener = _keenable_engine(json.dumps(KEENABLE_RESULTS).encode())
+    engine.search('a "quoted" chunk of article text')
+
+    request = opener.open.call_args.args[0]
+    assert isinstance(request, urllib.request.Request)
+    parsed = urllib.parse.urlparse(request.full_url)
+    assert parsed.netloc == "api.keenable.ai"
+    assert parsed.path == "/v1/search"
+    assert request.get_method() == "POST"
+    assert json.loads(request.data) == {
+        "query": '"a quoted chunk of article text"',
+        "max_results": engine.count,
+    }
+    assert request.get_header("X-api-key") == "test-key"
+    assert "test-key" not in request.full_url
+
+
+def test_keenable_honors_count():
+    engine, opener = _keenable_engine(json.dumps(KEENABLE_RESULTS).encode())
+    engine.count = 2
+    assert len(engine.search("chunk")) == 2
+    request = opener.open.call_args.args[0]
+    assert json.loads(request.data)["max_results"] == 2
+
+
+def test_keenable_proxy_domain():
+    engine, opener = _keenable_engine(
+        json.dumps(KEENABLE_RESULTS).encode(),
+        cred={"key": "k", "proxy": "keenable-proxy.example"},
+    )
+    engine.search("chunk")
+    request = opener.open.call_args.args[0]
+    assert urllib.parse.urlparse(request.full_url).netloc == "keenable-proxy.example"
+
+
+def test_keenable_skips_results_without_url_and_handles_missing_results():
+    body = {"results": [{"title": "no url"}, {"url": "https://x.example"}]}
+    engine, _ = _keenable_engine(json.dumps(body).encode())
+    assert engine.search("chunk") == ["https://x.example"]
+
+    engine, _ = _keenable_engine(b"{}")
+    assert engine.search("chunk") == []
+
+
+def test_keenable_bad_json_raises():
+    engine, _ = _keenable_engine(b"not json")
+    with pytest.raises(exceptions.SearchQueryError, match="Keenable Error"):
+        engine.search("chunk")
+
+
+@pytest.mark.parametrize("code", [401, 429])
+def test_keenable_error_status_raises_without_retry(code):
+    engine, opener = _keenable_engine(b"")
+    opener.open.side_effect = HTTPError(
+        "https://api.keenable.ai/v1/search", code, "error", Message(), io.BytesIO(b"{}")
+    )
+    with pytest.raises(exceptions.SearchQueryError, match="Keenable Error"):
+        engine.search("chunk")
+    assert opener.open.call_count == 1
+
+
+def test_get_search_engine_builds_keenable():
+    config = {"engine": "Keenable", "credentials": {"key": "test-key"}}
+    engine = get_search_engine(config, [("User-Agent", "test")])
+    assert isinstance(engine, KeenableSearchEngine)
+    assert engine.name == "Keenable"

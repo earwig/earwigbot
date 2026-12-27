@@ -21,6 +21,7 @@
 __all__ = [
     "BingSearchEngine",
     "GoogleSearchEngine",
+    "KeenableSearchEngine",
     "SearchEngine",
     "TinyFishSearchEngine",
     "YandexSearchEngine",
@@ -219,6 +220,54 @@ class TinyFishSearchEngine(SearchEngine):
         return urls[: self.count]
 
 
+class KeenableSearchEngine(SearchEngine):
+    """A search engine interface with Keenable Search."""
+
+    name = "Keenable"
+
+    def search(self, query: str) -> list[str]:
+        """
+        Do a Keenable web search for *query*.
+
+        Returns a list of URLs ranked by relevance (as determined by Keenable).
+        Raises :py:exc:`~earwigbot.exceptions.SearchQueryError` on errors.
+
+        The API key is sent in a request header rather than the URL, so it does
+        not appear in logged URLs or error messages.
+        """
+        domain = self.cred.get("proxy", "api.keenable.ai")
+        body = json.dumps(
+            {
+                "query": '"' + query.replace('"', "") + '"',
+                "max_results": self.count,
+            }
+        ).encode()
+        request = urllib.request.Request(
+            f"https://{domain}/v1/search",
+            data=body,
+            headers={
+                "X-API-Key": self.cred["key"],
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+
+        result = self._open(request)
+
+        try:
+            res = json.loads(result)
+        except ValueError:
+            err = "Keenable Error: JSON could not be decoded"
+            raise exceptions.SearchQueryError(err)
+
+        try:
+            urls = [item["url"] for item in res["results"] if item.get("url")]
+        except (KeyError, TypeError):
+            return []
+        return urls[: self.count]
+
+
 class YandexSearchEngine(SearchEngine):
     """A search engine interface with Yandex Search."""
 
@@ -263,6 +312,7 @@ SEARCH_ENGINES: dict[str, type[SearchEngine]] = {
     "Bing": BingSearchEngine,
     "Google": GoogleSearchEngine,
     "TinyFish": TinyFishSearchEngine,
+    "Keenable": KeenableSearchEngine,
     "Yandex": YandexSearchEngine,
 }
 
